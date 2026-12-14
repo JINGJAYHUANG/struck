@@ -8,7 +8,7 @@ import { getProfile, PROFILES, SOURCES } from '../engine/profiles.js';
 import { parseLocal, formatLocal, windowLabel } from '../engine/time.js';
 import { toEngineLine, toMinor } from '../engine/demo.js';
 import * as kv from '../store/kv.js';
-import { getItem, setProperty, createItem, adfText } from '../platform/jira.js';
+import { getItem, setProperty, createItem, adfText, hasIssuePermission, hasGlobalPermission } from '../platform/jira.js';
 
 export { InputError };
 export const MARKETS = Object.keys(PROFILES);
@@ -120,13 +120,13 @@ function propertyValue(promo, result) {
 export async function promotionFor(issueKey, { asApp = false } = {}) {
   if (!issueKey) return { ok: false, error: 'Give a promotion work item key, or open the promotion.' };
   const got = await getItem(issueKey, { asApp });
-  if (!got.ok) return { ok: false, error: got.status === 404 ? `Work item ${issueKey} was not found or you cannot see it.` : `Could not read ${issueKey} (HTTP ${got.status}).` };
+  if (!got.ok) return { ok: false, status: got.status, error: got.status === 404 ? `Work item ${issueKey} was not found or you cannot see it.` : `Could not read ${issueKey} (HTTP ${got.status}).` };
   const p = got.item.prop;
   const promo = p && p.market ? { market: p.market, startsAt: p.startsAt, lines: p.lines ?? [] } : null;
   return { ok: true, item: got.item, promo, stored: p };
 }
 
-/** Re-checks a promotion and stores the result on the work item. */
+/** Re-checks a promotion and stores the result on the work item (when running as app or editable by the user). */
 export async function recheck(issueKey, { asApp = false, promo = null } = {}) {
   let p = promo;
   let item = null;
@@ -140,9 +140,12 @@ export async function recheck(issueKey, { asApp = false, promo = null } = {}) {
   const ev = await evaluate(p);
   if (!ev.ok && !ev.profile) return ev;
   const result = ev.ok ? ev.result : null;
-  const saved = await setProperty(issueKey, propertyValue(p, result));
-  if (!saved.ok) return { ok: false, error: `Could not store the result on ${issueKey} (HTTP ${saved.status}).` };
-  await kv.addPromoKey(issueKey);
+  const canPersist = asApp || (await hasIssuePermission(issueKey, 'EDIT_ISSUES'));
+  if (canPersist) {
+    const saved = await setProperty(issueKey, propertyValue(p, result));
+    if (!saved.ok) return { ok: false, error: `Could not store the result on ${issueKey} (HTTP ${saved.status}).` };
+    await kv.addPromoKey(issueKey);
+  }
   if (!ev.ok) return { ok: true, issueKey, item, promo: p, result: null, profile: ev.profile, message: ev.error };
   return { ok: true, issueKey, item, promo: p, result, profile: ev.profile };
 }
@@ -160,6 +163,9 @@ function cleanStartsAt(value) {
 export async function saveLines(issueKey, { market, startsAt, lines, replace = true, via = 'panel' }) {
   const got = await promotionFor(issueKey);
   if (!got.ok) return got;
+  if (!(await hasIssuePermission(issueKey, 'EDIT_ISSUES'))) {
+    return { ok: false, error: `You need permission to edit ${issueKey} to change its promotion lines.` };
+  }
   const m = String(market || got.promo?.market || '').toUpperCase();
   const profile = getProfile(m);
   if (!profile) return { ok: false, error: `Give the market: ${MARKETS.join(' or ')}.` };
@@ -280,6 +286,9 @@ export async function claimCheck({ market, sku, date, newPrice, shownPrior, show
 export async function applyFix(issueKey, { sku, fix, via = 'panel' }) {
   const got = await promotionFor(issueKey);
   if (!got.ok) return got;
+  if (!(await hasIssuePermission(issueKey, 'EDIT_ISSUES'))) {
+    return { ok: false, error: `You need permission to edit ${issueKey} to apply a fix.` };
+  }
   if (!got.promo) return { ok: false, error: `${issueKey} has no Struck promotion data yet.` };
   const want = String(sku || '').trim().toUpperCase();
   const idx = got.promo.lines.findIndex((l) => l.sku === want);
@@ -301,7 +310,9 @@ export async function applyFix(issueKey, { sku, fix, via = 'panel' }) {
     after.claimType = 'none';
     delete after.statementLabel;
   } else if (fix === 'set-price') {
-    if (after.shownPercent == null) return { ok: false, error: 'set-price needs a claimed percentage on the line. Nothing was changed.' };
+    if (after.shownPercent == null || r.maxPriceForClaimMinor == null) {
+      return { ok: false, error: 'set-price needs a valid claimed percentage on the line. Nothing was changed.' };
+    }
     after.newPriceMinor = r.maxPriceForClaimMinor;
     after.shownPriorMinor = r.priorMinor;
   } else {
@@ -374,6 +385,9 @@ export async function briefOf(issueKey) {
  * Returns counts and re-checks every promotion afterwards.
  */
 export async function importCsv(text) {
+  if (!(await hasGlobalPermission('ADMINISTER'))) {
+    return { ok: false, error: 'You need Jira administrator permission to import price histories.' };
+  }
   const rows = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   if (!rows.length) return { ok: false, error: 'Paste CSV rows: market,sku,name,effective_from,price[,launched_at].' };
   if (/^market\s*,/i.test(rows[0])) rows.shift();
@@ -427,7 +441,7 @@ export async function recheckAll({ asApp = true } = {}) {
   for (const key of await kv.listPromoKeys()) {
     const r = await recheck(key, { asApp });
     if (r.ok) checked += 1;
-    else if (/not found/.test(r.error ?? '')) await kv.removePromoKey(key);
+    else if (asApp && r.status === 404) await kv.removePromoKey(key);
   }
   return { checked };
 }

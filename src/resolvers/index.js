@@ -127,7 +127,12 @@ export async function validatePromotion(event) {
 
 /** Daily: re-check every promotion, so new price data or an interrupted campaign shows up before launch. */
 export async function dailyRecheck() {
-  const r = await recheckAll({ asApp: true });
-  console.log(`daily re-check: ${r.checked} promotions`);
-  return r;
+  try {
+    const r = await recheckAll({ asApp: true });
+    console.log(`daily re-check: ${r.checked} promotions`);
+    return r;
+  } catch (error) {
+    console.log(`daily re-check failed: ${error?.message ?? error}`);
+    return { checked: 0, error: error?.message ?? 'unknown error' };
+  }
 }
