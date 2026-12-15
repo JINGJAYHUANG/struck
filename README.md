@@ -43,7 +43,7 @@ More in [docs/screenshots](docs/screenshots).
 | `src/frontend/` | UI Kit panel and global page (DynamicTable, LineChart, Tabs) |
 | `src/store/`, `src/platform/` | Forge storage and Jira REST calls |
 | `skills/` | The Rovo skill and an open `SKILL.md` for third-party agents |
-| `test/` | 27 tests |
+| `test/` | 32 tests |
 
 Struck makes no external calls. It stores price histories, promotion lines, check results and a fix log in Forge storage, and one issue property per promotion. It stores no account IDs, names or email addresses.
 
@@ -53,9 +53,11 @@ Struck makes no external calls. It stores price histories, promotion lines, chec
 npm test
 ```
 
-27 tests with Node's built-in runner (Node.js 22 or later; no install needed). They include the Court of Justice's banana and pineapple numbers, both worked examples on the European Commission's sweep page, a brute-force oracle on 2,000 random price series, and metamorphic checks.
+32 tests with Node's built-in runner (Node.js 22 or later; no install needed). They include the Court of Justice's banana and pineapple numbers, both worked examples on the European Commission's sweep page, a brute-force oracle on 2,000 random price series, metamorphic checks, and 5 permission, visibility, and resilience security regression tests (non-pruning `recheckAll({ asApp: false })` on restricted promotions vs `asApp: true` on deleted 404s, `EDIT_ISSUES` and null-guard checks on `saveLines`/`applyFix`, global `ADMINISTER` / `ADMINISTER_PROJECTS` guards on CSV import and sample operations, restricted-sample visibility hiding with KVS preservation, and Jira outage resilience in `dailyRecheck`).
 
 ## Deploy your own copy
+
+> **For judges:** A pre-deployed copy is available via the shareable install link on the [Devpost project page](https://devpost.com/software/struck). Struck runs natively on Forge (**Runs on Atlassian**, 0 external egress).
 
 You need Node.js 22 or later, the [Forge CLI](https://developer.atlassian.com/platform/forge/getting-started/) and a Jira site where you are an admin (a free developer site works).
 
